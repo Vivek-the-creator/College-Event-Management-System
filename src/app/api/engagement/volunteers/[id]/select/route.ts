@@ -3,6 +3,7 @@ import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
 import { PointsService } from '@/lib/engagement/points.service';
 import { NotificationService } from '@/lib/engagement/notification.service';
+import { ensureEPass } from '@/lib/epass.service';
 
 export async function PATCH(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -39,6 +40,15 @@ export async function PATCH(_: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json({ message: 'Only the mentor faculty can select volunteers from this panel' }, { status: 403 });
   }
 
+  if (total > 0) {
+    const totalApproved = await prisma.volunteerApplication.count({
+      where: { eventId: event.id, status: { in: ['SELECTED', 'PROPOSER_SELECTED'] } },
+    });
+    if (totalApproved >= total) {
+      return NextResponse.json({ message: `All ${total} volunteer slots are already filled` }, { status: 400 });
+    }
+  }
+
   if (!noSplit) {
     const mentorSelected = await prisma.volunteerApplication.count({
       where: { eventId: event.id, status: 'SELECTED' },
@@ -49,6 +59,7 @@ export async function PATCH(_: Request, { params }: { params: Promise<{ id: stri
   }
 
   await prisma.volunteerApplication.update({ where: { id }, data: { status: 'SELECTED' } });
+  await ensureEPass(event.id, app.studentId, 'VOLUNTEER');
 
   // Add to calendar
   const alreadyInCalendar = await prisma.calendarEvent.findFirst({

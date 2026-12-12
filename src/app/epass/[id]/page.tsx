@@ -4,22 +4,30 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useSession } from '@/lib/auth-client';
-import { Loader2, Calendar, MapPin, Clock, Download, Printer } from 'lucide-react';
+import { downloadTicketPdf } from '@/lib/download-ticket';
+import { Loader2, Download, Printer } from 'lucide-react';
 
 interface EPass {
   id: string;
   passCode: string;
+  roleType: 'PARTICIPANT' | 'VOLUNTEER' | string;
+  downloadCount: number;
   qrCodeUrl: string;
   event?: {
     title: string;
+    category?: string;
     venue: string;
     startDate: string;
     endDate: string;
+    organizerName?: string;
   };
   student?: {
     name: string;
-    department: string;
-    rollNumber: string;
+    email?: string;
+    department?: string | null;
+    rollNumber?: string | null;
+    year?: number | null;
+    section?: string | null;
   };
 }
 
@@ -29,6 +37,7 @@ export default function EPassPage() {
   const { data: session } = useSession();
   const [epass, setEpass] = useState<EPass | null>(null);
   const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     if (!session) {
@@ -41,7 +50,7 @@ export default function EPassPage() {
     fetch(`/api/epass/${params.id}`)
       .then((r) => r.json())
       .then((data) => {
-        setEpass(data.epass);
+        setEpass(data.epass ?? null);
         setLoading(false);
       })
       .catch(() => {
@@ -50,22 +59,17 @@ export default function EPassPage() {
       });
   }, [session, params.id, router]);
 
-  function handleDownload() {
+  async function handleDownload() {
     if (!epass) return;
-    const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(`
-        <html>
-          <head><title>E-Pass - ${epass.event?.title}</title></head>
-          <body style="padding: 20px; font-family: sans-serif;">
-            <h1>${epass.event?.title}</h1>
-            <p>Pass Code: ${epass.passCode}</p>
-            <img src="${epass.qrCodeUrl}" alt="QR Code" />
-          </body>
-        </html>
-      `);
-      printWindow.document.close();
-      printWindow.print();
+    setDownloading(true);
+    try {
+      await downloadTicketPdf(epass.id, epass.passCode);
+      setEpass((prev) => (prev ? { ...prev, downloadCount: prev.downloadCount + 1 } : prev));
+      toast.success('Ticket PDF downloaded!');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to download PDF');
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -92,43 +96,78 @@ export default function EPassPage() {
     );
   }
 
+  const isVolunteer = epass.roleType === 'VOLUNTEER';
+
   return (
     <div className="animate-fade-in p-8">
       <div className="mb-8">
-        <h1 className="text-2xl font-bold text-white">Digital Event Pass</h1>
-        <p className="mt-1 text-sm text-slate-500">Your entry pass for the event.</p>
+        <h1 className="text-2xl font-bold text-white">Digital Event Ticket</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Present this pass at the venue. You can download the PDF as many times as needed.
+        </p>
       </div>
 
       <div className="flex justify-center">
         <div className="w-full max-w-md rounded-2xl border border-white/5 bg-slate-900/50 p-6 print:border-none print:bg-white print:text-black">
           <div className="mb-6 text-center">
+            <span
+              className={`inline-block rounded-full px-3 py-1 text-xs font-semibold mb-2 ${
+                isVolunteer
+                  ? 'bg-purple-500/20 text-purple-300'
+                  : 'bg-blue-500/20 text-blue-300'
+              }`}
+            >
+              {isVolunteer ? 'VOLUNTEER PASS' : 'PARTICIPANT PASS'}
+            </span>
             <h2 className="text-xl font-bold text-white print:text-black">{epass.event?.title}</h2>
-            <p className="text-sm text-slate-400 print:text-gray-600">Event Pass</p>
+            {epass.event?.category && (
+              <p className="text-xs text-slate-400 print:text-gray-600 mt-0.5">{epass.event.category}</p>
+            )}
           </div>
 
           <div className="mb-6 flex justify-center">
-            <img src={epass.qrCodeUrl} alt="QR Code" className="h-48 w-48" />
+            <img src={epass.qrCodeUrl} alt="QR Code" className="h-48 w-48 rounded-lg bg-white p-2" />
           </div>
 
-          <div className="space-y-3 border-t border-white/5 pt-4">
+          <div className="space-y-3 border-t border-white/5 pt-4 text-sm">
             <div className="flex justify-between">
               <span className="text-slate-400 print:text-gray-600">Pass Code</span>
               <span className="font-mono font-medium text-white print:text-black">{epass.passCode}</span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 print:text-gray-600">Role</span>
+              <span className="font-medium text-white print:text-black">
+                {isVolunteer ? 'Approved Volunteer' : 'Registered Participant'}
+              </span>
+            </div>
             {epass.student && (
               <>
                 <div className="flex justify-between">
-                  <span className="text-slate-400 print:text-gray-600">Student</span>
+                  <span className="text-slate-400 print:text-gray-600">Name</span>
                   <span className="text-white print:text-black">{epass.student.name}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 print:text-gray-600">Roll Number</span>
-                  <span className="text-white print:text-black">{epass.student.rollNumber}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 print:text-gray-600">Department</span>
-                  <span className="text-white print:text-black">{epass.student.department}</span>
-                </div>
+                {epass.student.email && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 print:text-gray-600">Email</span>
+                    <span className="text-white print:text-black">{epass.student.email}</span>
+                  </div>
+                )}
+                {epass.student.rollNumber && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 print:text-gray-600">Roll Number</span>
+                    <span className="text-white print:text-black">{epass.student.rollNumber}</span>
+                  </div>
+                )}
+                {epass.student.department && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 print:text-gray-600">Department</span>
+                    <span className="text-white print:text-black">
+                      {epass.student.department}
+                      {epass.student.year ? ` · Year ${epass.student.year}` : ''}
+                      {epass.student.section ? ` (${epass.student.section})` : ''}
+                    </span>
+                  </div>
+                )}
               </>
             )}
             {epass.event && (
@@ -138,20 +177,33 @@ export default function EPassPage() {
                   <span className="text-white print:text-black">{epass.event.venue}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400 print:text-gray-600">Date</span>
-                  <span className="text-white print:text-black">{new Date(epass.event.startDate).toLocaleDateString()}</span>
+                  <span className="text-slate-400 print:text-gray-600">Starts</span>
+                  <span className="text-white print:text-black">
+                    {new Date(epass.event.startDate).toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 print:text-gray-600">Ends</span>
+                  <span className="text-white print:text-black">
+                    {new Date(epass.event.endDate).toLocaleString()}
+                  </span>
                 </div>
               </>
             )}
+            <div className="flex justify-between">
+              <span className="text-slate-400 print:text-gray-600">Downloads</span>
+              <span className="text-white print:text-black">{epass.downloadCount}</span>
+            </div>
           </div>
 
-          <div className="mt-6 flex gap-3">
+          <div className="mt-6 flex gap-3 print:hidden">
             <button
               onClick={handleDownload}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-2.5 text-sm text-slate-300 hover:bg-white/10"
+              disabled={downloading}
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-2.5 text-sm text-slate-300 hover:bg-white/10 disabled:opacity-60"
             >
-              <Download className="h-4 w-4" />
-              Download PDF
+              {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {downloading ? 'Generating PDF...' : 'Download PDF'}
             </button>
             <button
               onClick={handlePrint}

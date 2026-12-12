@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useSession } from '@/lib/auth-client';
+import { downloadTicketPdf } from '@/lib/download-ticket';
 import {
-  Loader2, Calendar, MapPin, Users, DollarSign, CheckCircle, Trash2, Search,
+  Loader2, Calendar, MapPin, Users, DollarSign, CheckCircle, Trash2, Search, Download,
 } from 'lucide-react';
 
 interface Event {
@@ -58,6 +59,7 @@ export default function EventsPage() {
   const [loading, setLoading] = useState(true);
   const [registeringId, setRegisteringId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [epassByEventId, setEpassByEventId] = useState<Record<string, { id: string; passCode: string }>>({});
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -73,8 +75,12 @@ export default function EventsPage() {
     const res = await fetch(`/api/events/${id}/register`, { method: 'POST' });
     setRegisteringId(null);
     if (!res.ok) { const d = await res.json(); toast.error(d.message || 'Registration failed'); return; }
+    const data = await res.json();
+    if (data.epass?.id) {
+      setEpassByEventId((prev) => ({ ...prev, [id]: { id: data.epass.id, passCode: data.epass.passCode } }));
+    }
     setEvents((prev) => prev.map((e) => e.id === id ? { ...e, registrationCount: (e.registrationCount ?? 0) + 1 } : e));
-    toast.success('Registered successfully!');
+    toast.success('Registered! Click Download Ticket to save your PDF.');
   }
 
   async function handleDelete(id: string) {
@@ -203,7 +209,7 @@ export default function EventsPage() {
                 {/* Footer */}
                 <div className="flex items-center justify-between border-t border-[#F1F5F9] px-5 py-3 gap-2">
                   {isFull && <span className="text-xs font-semibold text-red-500">Seats Full</span>}
-                  {canRegister && (
+                  {canRegister && !epassByEventId[event.id] && (
                     <button
                       onClick={() => handleRegister(event.id)}
                       disabled={registeringId === event.id}
@@ -212,6 +218,20 @@ export default function EventsPage() {
                     >
                       {registeringId === event.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
                       Register
+                    </button>
+                  )}
+                  {epassByEventId[event.id] && (
+                    <button
+                      onClick={() =>
+                        downloadTicketPdf(epassByEventId[event.id].id, epassByEventId[event.id].passCode)
+                          .then(() => toast.success('Ticket PDF downloaded!'))
+                          .catch((err) => toast.error(err instanceof Error ? err.message : 'Download failed'))
+                      }
+                      className="btn-primary"
+                      style={{ height: '36px', fontSize: '13px', padding: '0 14px', background: '#0F172A' }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download Ticket
                     </button>
                   )}
                   {canDelete && (

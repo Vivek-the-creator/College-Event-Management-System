@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
-import { generatePassCode, generateQRCode } from '@/lib/qrcode';
+import { ensureEPass } from '@/lib/epass.service';
 import { NotificationService } from '@/lib/engagement/notification.service';
 
 export async function POST(
@@ -34,7 +34,11 @@ export async function POST(
     return NextResponse.json({ message: 'Event not open for registration' }, { status: 400 });
   }
 
-  if (event.participantLimit && event._count.registrations >= event.participantLimit) {
+  if (
+    event.participantLimit !== null &&
+    event.participantLimit !== undefined &&
+    event._count.registrations >= event.participantLimit
+  ) {
     return NextResponse.json({ message: 'Event is full' }, { status: 400 });
   }
 
@@ -51,9 +55,6 @@ export async function POST(
     return NextResponse.json({ message: 'Already registered' }, { status: 400 });
   }
 
-  const passCode = generatePassCode();
-  const qrCodeUrl = await generateQRCode(passCode);
-
   const registration = await prisma.registration.create({
     data: {
       userId: session.user.id,
@@ -61,14 +62,7 @@ export async function POST(
     },
   });
 
-  const epass = await prisma.ePass.create({
-    data: {
-      eventId,
-      studentId: session.user.id,
-      passCode,
-      qrCodeUrl,
-    },
-  });
+  const epass = await ensureEPass(eventId, session.user.id, 'PARTICIPANT');
 
   await prisma.calendarEvent.create({
     data: {
@@ -137,6 +131,24 @@ export async function DELETE(
 
   if (event?.status === 'COMPLETED' || event?.status === 'REJECTED') {
     return NextResponse.json({ message: 'Cannot cancel registration for completed or rejected events' }, { status: 400 });
+  }
+
+  const existingPass = await prisma.ePass.findUnique({
+    where: {
+      eventId_studentId_roleType: {
+        eventId,
+        studentId: session.user.id,
+        roleType: 'PARTICIPANT',
+      },
+    },
+    select: { downloadCount: true },
+  });
+
+  if (existingPass && existingPass.downloadCount > 0) {
+    return NextResponse.json(
+      { message: 'You cannot cancel registration after downloading your ticket' },
+      { status: 403 }
+    );
   }
 
   await prisma.registration.delete({

@@ -3,6 +3,7 @@ import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
 import { NotificationService } from '@/lib/engagement/notification.service';
 import { PointsService } from '@/lib/engagement/points.service';
+import { ensureEPass } from '@/lib/epass.service';
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -73,14 +74,20 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const proposerQuota = total > 0 ? Math.ceil(total * 0.7) : Infinity;
 
   if (action === 'approve') {
-    const selectedCount = await prisma.volunteerApplication.count({
-      where: { eventId, status: 'PROPOSER_SELECTED' },
-    });
+    const [selectedCount, totalApprovedCount] = await Promise.all([
+      prisma.volunteerApplication.count({ where: { eventId, status: 'PROPOSER_SELECTED' } }),
+      prisma.volunteerApplication.count({ where: { eventId, status: { in: ['SELECTED', 'PROPOSER_SELECTED'] } } }),
+    ]);
+
+    if (total > 0 && totalApprovedCount >= total) {
+      return NextResponse.json({ message: `All ${total} volunteer slots are already filled` }, { status: 400 });
+    }
     if (selectedCount >= proposerQuota) {
       return NextResponse.json({ message: `You can only select up to ${proposerQuota} volunteers` }, { status: 400 });
     }
 
     await prisma.volunteerApplication.update({ where: { id: applicationId }, data: { status: 'PROPOSER_SELECTED' } });
+    await ensureEPass(eventId, app.studentId, 'VOLUNTEER');
 
     // Add to calendar as VOLUNTEER
     const alreadyInCalendar = await prisma.calendarEvent.findFirst({

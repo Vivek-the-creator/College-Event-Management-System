@@ -3,7 +3,7 @@ import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth();
@@ -19,16 +19,21 @@ export async function GET(
       event: {
         select: {
           title: true,
+          category: true,
           venue: true,
           startDate: true,
           endDate: true,
+          author: { select: { name: true } },
         },
       },
       student: {
         select: {
           name: true,
+          email: true,
           department: true,
           rollNumber: true,
+          year: true,
+          section: true,
         },
       },
     },
@@ -46,14 +51,18 @@ export async function GET(
     epass: {
       ...epass,
       createdAt: epass.createdAt.toISOString(),
-      event: epass.event ? {
-        ...epass.event,
-        startDate: epass.event.startDate.toISOString(),
-        endDate: epass.event.endDate.toISOString(),
-      } : null,
-      student: epass.student ? {
-        ...epass.student,
-      } : null,
+      downloadedAt: epass.downloadedAt ? epass.downloadedAt.toISOString() : null,
+      event: epass.event
+        ? {
+            title: epass.event.title,
+            category: epass.event.category,
+            venue: epass.event.venue,
+            startDate: epass.event.startDate.toISOString(),
+            endDate: epass.event.endDate.toISOString(),
+            organizerName: epass.event.author.name,
+          }
+        : null,
+      student: epass.student ?? null,
     },
   });
 }

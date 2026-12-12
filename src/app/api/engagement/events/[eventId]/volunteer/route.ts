@@ -22,6 +22,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ eve
   if (event.status !== 'ACCEPTED') {
     return NextResponse.json({ message: 'Volunteering is only open for accepted events' }, { status: 403 });
   }
+  if (!event.requiredVolunteers || event.requiredVolunteers <= 0) {
+    return NextResponse.json({ message: 'This event does not require volunteers' }, { status: 400 });
+  }
+
+  const approvedCount = await prisma.volunteerApplication.count({
+    where: { eventId, status: { in: ['SELECTED', 'PROPOSER_SELECTED'] } },
+  });
+  if (approvedCount >= event.requiredVolunteers) {
+    return NextResponse.json({ message: 'All volunteer slots for this event are already filled' }, { status: 400 });
+  }
 
   const existing = await prisma.volunteerApplication.findUnique({
     where: { eventId_studentId: { eventId, studentId: session.user.id } },

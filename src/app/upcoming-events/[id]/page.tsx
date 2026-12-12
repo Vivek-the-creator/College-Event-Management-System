@@ -3,11 +3,19 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useSession } from '@/lib/auth-client';
+import { downloadTicketPdf } from '@/lib/download-ticket';
 import { toast } from 'sonner';
 import {
   ArrowLeft, Calendar, MapPin, Users, DollarSign, ThumbsUp,
-  Clock, CheckCircle, MessageSquare, Send, Loader2, UserCheck, HandHeart, X,
+  Clock, CheckCircle, MessageSquare, Send, Loader2, UserCheck, HandHeart, X, Download, Lock,
 } from 'lucide-react';
+
+interface EPassSummary {
+  id: string;
+  passCode: string;
+  roleType: string;
+  downloadCount: number;
+}
 
 interface EventDetail {
   id: string; title: string; description: string; category: string;
@@ -17,6 +25,7 @@ interface EventDetail {
   authorId: string; authorName: string; authorDepartment?: string | null;
   mentorFacultyName?: string | null;
   participantLimit?: number | null; requiredVolunteers?: number | null;
+  approvedVolunteersCount?: number;
   voteCount: number; registrationCount: number;
   hasVoted: boolean; isRegistered: boolean;
 }
@@ -53,6 +62,10 @@ export default function UpcomingEventDetailPage() {
   const [volunteerReason, setVolunteerReason] = useState('');
   const [applyingVolunteer, setApplyingVolunteer] = useState(false);
   const [hasAppliedVolunteer, setHasAppliedVolunteer] = useState(false);
+  const [volunteerStatus, setVolunteerStatus] = useState<string | null>(null);
+  const [participantEPass, setParticipantEPass] = useState<EPassSummary | null>(null);
+  const [volunteerEPass, setVolunteerEPass] = useState<EPassSummary | null>(null);
+  const [downloadingRole, setDownloadingRole] = useState<'PARTICIPANT' | 'VOLUNTEER' | null>(null);
 
   useEffect(() => {
     if (!params.id) return;
@@ -62,6 +75,9 @@ export default function UpcomingEventDetailPage() {
         setEvent(d.event ?? null);
         setComments(d.comments ?? []);
         setHasAppliedVolunteer(d.hasAppliedVolunteer ?? false);
+        setVolunteerStatus(d.volunteerStatus ?? null);
+        setParticipantEPass(d.participantEPass ?? null);
+        setVolunteerEPass(d.volunteerEPass ?? null);
       })
       .catch(() => toast.error('Failed to load event'))
       .finally(() => setLoading(false));
@@ -87,7 +103,27 @@ export default function UpcomingEventDetailPage() {
     if (!res.ok) { const d = await res.json(); toast.error(d.message || 'Registration failed'); return; }
     const data = await res.json();
     setEvent((ev) => ev ? { ...ev, isRegistered: data.registered, registrationCount: data.registrationCount } : ev);
-    toast.success(data.registered ? 'Registered successfully!' : 'Registration cancelled');
+    setParticipantEPass(data.registered ? (data.epass ?? null) : null);
+    toast.success(data.registered ? 'Registered! Your PDF ticket is ready to download.' : 'Registration cancelled');
+  }
+
+  async function handleDownloadTicket(role: 'PARTICIPANT' | 'VOLUNTEER') {
+    const pass = role === 'PARTICIPANT' ? participantEPass : volunteerEPass;
+    if (!pass) return;
+    setDownloadingRole(role);
+    try {
+      await downloadTicketPdf(pass.id, pass.passCode);
+      if (role === 'PARTICIPANT') {
+        setParticipantEPass((p) => (p ? { ...p, downloadCount: p.downloadCount + 1 } : p));
+      } else {
+        setVolunteerEPass((p) => (p ? { ...p, downloadCount: p.downloadCount + 1 } : p));
+      }
+      toast.success('Ticket PDF downloaded!');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to download ticket');
+    } finally {
+      setDownloadingRole(null);
+    }
   }
 
   async function handleVolunteerApply(e: React.FormEvent) {
@@ -102,6 +138,7 @@ export default function UpcomingEventDetailPage() {
     setApplyingVolunteer(false);
     if (!res.ok) { const d = await res.json(); toast.error(d.message || 'Application failed'); return; }
     setHasAppliedVolunteer(true);
+    setVolunteerStatus('PENDING');
     setShowVolunteerModal(false);
     setVolunteerReason('');
     toast.success('Volunteer application submitted!');
@@ -138,11 +175,16 @@ export default function UpcomingEventDetailPage() {
 
   const sc = STATUS_CFG[event.status];
   const catColor = CAT_COLORS[event.category] ?? '#6366F1';
-  const spotsLeft = event.participantLimit ? event.participantLimit - event.registrationCount : null;
+  const spotsLeft = event.participantLimit !== null && event.participantLimit !== undefined
+    ? event.participantLimit - event.registrationCount
+    : null;
   const isFull = spotsLeft !== null && spotsLeft <= 0;
   const isStudent = session?.user.role === 'STUDENT';
   const canVote = ['PENDING_FACULTY_APPROVAL', 'PENDING_ADMIN_APPROVAL', 'ACCEPTED'].includes(event.status);
   const canVolunteer = isStudent && event.status === 'ACCEPTED' && (event.requiredVolunteers ?? 0) > 0;
+  const volunteerSlotsFull = (event.requiredVolunteers ?? 0) > 0 && (event.approvedVolunteersCount ?? 0) >= (event.requiredVolunteers ?? 0);
+  const isVolunteerApproved = volunteerStatus === 'SELECTED' || volunteerStatus === 'PROPOSER_SELECTED';
+  const cancelLocked = Boolean(event.isRegistered && participantEPass && participantEPass.downloadCount > 0);
 
   return (
     <div className="page-content animate-fade-up">
@@ -203,30 +245,81 @@ export default function UpcomingEventDetailPage() {
             )}
 
             {isStudent && (
-              <button onClick={handleRegister} disabled={registering || (isFull && !event.isRegistered)}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all disabled:opacity-60 ${
-                  event.isRegistered
-                    ? 'bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] hover:bg-[#FFF1F2] hover:text-[#BE123C] hover:border-[#FECDD3]'
+              <>
+                <button
+                  onClick={handleRegister}
+                  disabled={registering || (isFull && !event.isRegistered) || cancelLocked}
+                  title={cancelLocked ? 'Registration cannot be cancelled after downloading your ticket' : undefined}
+                  className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all disabled:opacity-60 disabled:cursor-not-allowed ${
+                    cancelLocked
+                      ? 'bg-[#F8F9FC] border border-[#E9ECF5] text-[#64748B]'
+                      : event.isRegistered
+                      ? 'bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] hover:bg-[#FFF1F2] hover:text-[#BE123C] hover:border-[#FECDD3]'
+                      : isFull
+                      ? 'cursor-not-allowed bg-[#F8F9FC] border border-[#E9ECF5] text-[#94A3B8]'
+                      : 'text-white'
+                  }`}
+                  style={!event.isRegistered && !isFull ? { background: 'var(--role-accent)' } : {}}>
+                  {registering ? <Loader2 className="h-4 w-4 animate-spin" /> : cancelLocked ? <Lock className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
+                  {cancelLocked
+                    ? 'Ticket Downloaded (Locked)'
+                    : event.isRegistered
+                    ? 'Cancel Registration'
                     : isFull
-                    ? 'cursor-not-allowed bg-[#F8F9FC] border border-[#E9ECF5] text-[#94A3B8]'
-                    : 'text-white'
-                }`}
-                style={!event.isRegistered && !isFull ? { background: 'var(--role-accent)' } : {}}>
-                {registering ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserCheck className="h-4 w-4" />}
-                {event.isRegistered ? 'Cancel Registration' : isFull ? 'Event Full' : 'Register'}
-              </button>
+                    ? 'Event Full'
+                    : 'Register'}
+                </button>
+
+                {event.isRegistered && participantEPass && (
+                  <button
+                    onClick={() => handleDownloadTicket('PARTICIPANT')}
+                    disabled={downloadingRole === 'PARTICIPANT'}
+                    className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-all disabled:opacity-60"
+                    style={{ background: '#0F172A' }}>
+                    {downloadingRole === 'PARTICIPANT' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                    Download Ticket (PDF)
+                  </button>
+                )}
+              </>
             )}
 
             {canVolunteer && (
-              <button onClick={() => !hasAppliedVolunteer && setShowVolunteerModal(true)}
-                disabled={hasAppliedVolunteer}
-                className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all disabled:opacity-70 disabled:cursor-not-allowed"
-                style={hasAppliedVolunteer
-                  ? { background: '#F5F3FF', border: '1px solid #DDD6FE', color: '#6D28D9' }
-                  : { background: '#6D28D9', color: '#FFFFFF' }}>
-                <HandHeart className="h-4 w-4" />
-                {hasAppliedVolunteer ? 'Applied as Volunteer' : 'Apply as Volunteer'}
-              </button>
+              <>
+                <button
+                  onClick={() => !hasAppliedVolunteer && !volunteerSlotsFull && setShowVolunteerModal(true)}
+                  disabled={hasAppliedVolunteer || volunteerSlotsFull}
+                  className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all disabled:opacity-70 disabled:cursor-not-allowed"
+                  style={hasAppliedVolunteer
+                    ? { background: '#F5F3FF', border: '1px solid #DDD6FE', color: '#6D28D9' }
+                    : volunteerSlotsFull
+                    ? { background: '#F8F9FC', border: '1px solid #E9ECF5', color: '#94A3B8' }
+                    : { background: '#6D28D9', color: '#FFFFFF' }}>
+                  <HandHeart className="h-4 w-4" />
+                  {isVolunteerApproved
+                    ? 'Volunteer Approved'
+                    : volunteerStatus === 'REJECTED'
+                    ? 'Volunteer Rejected'
+                    : hasAppliedVolunteer
+                    ? 'Volunteer Pending Approval'
+                    : volunteerSlotsFull
+                    ? 'Volunteer Slots Full'
+                    : 'Apply as Volunteer'}
+                </button>
+
+                {hasAppliedVolunteer && (
+                  <button
+                    onClick={() => handleDownloadTicket('VOLUNTEER')}
+                    disabled={!isVolunteerApproved || !volunteerEPass || downloadingRole === 'VOLUNTEER'}
+                    title={!isVolunteerApproved ? 'Available after volunteer approval' : undefined}
+                    className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    style={isVolunteerApproved && volunteerEPass
+                      ? { background: '#6D28D9', color: '#FFFFFF' }
+                      : { background: '#F8F9FC', border: '1px solid #E9ECF5', color: '#94A3B8' }}>
+                    {downloadingRole === 'VOLUNTEER' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                    {isVolunteerApproved ? 'Download Volunteer Ticket (PDF)' : 'Volunteer Ticket (Awaiting Approval)'}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

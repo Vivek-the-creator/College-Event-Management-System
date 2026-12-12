@@ -155,15 +155,19 @@ model CalendarEvent {
 }
 
 model EPass {
-  id        String        @id @default(cuid())
-  eventId   String
-  event     EventProposal @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  studentId String
-  student   User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  passCode  String        @unique
-  qrCodeUrl String
-  createdAt DateTime      @default(now())
+  id            String           @id @default(cuid())
+  eventId       String
+  event         EventProposal    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  studentId     String
+  student       User             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  roleType      CalendarRoleType @default(PARTICIPANT)
+  passCode      String           @unique
+  qrCodeUrl     String
+  downloadCount Int              @default(0)
+  downloadedAt  DateTime?
+  createdAt     DateTime         @default(now())
 
+  @@unique([eventId, studentId, roleType])
   @@index([eventId])
   @@index([studentId])
   @@index([passCode])

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
+import { forwardToSpring } from '@/lib/spring-client';
 
 export async function POST(request: Request) {
   const session = await auth();
@@ -12,6 +13,14 @@ export async function POST(request: Request) {
   if (!proposalId || !amount) {
     return NextResponse.json({ message: 'proposalId and amount are required' }, { status: 400 });
   }
+
+  const springResponse = await forwardToSpring('/api/spring/funding', {
+    method: 'POST',
+    userId: session.user.id,
+    role: session.user.role,
+    body: { proposalId, amount: Number(amount) },
+  });
+  if (springResponse) return springResponse;
 
   const contribution = await prisma.fundingContribution.create({
     data: {

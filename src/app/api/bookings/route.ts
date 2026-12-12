@@ -1,12 +1,20 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
+import { forwardToSpring } from '@/lib/spring-client';
 
 export async function GET() {
   const session = await auth();
   if (!session?.user) {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
+
+  const springResponse = await forwardToSpring('/api/spring/bookings', {
+    method: 'GET',
+    userId: session.user.id,
+    role: session.user.role,
+  });
+  if (springResponse) return springResponse;
 
   const bookings = await prisma.booking.findMany({
     where: { userId: session.user.id },
@@ -45,6 +53,14 @@ export async function POST(request: Request) {
   if (!proposalId || !ticketId) {
     return NextResponse.json({ message: 'proposalId and ticketId are required' }, { status: 400 });
   }
+
+  const springResponse = await forwardToSpring('/api/spring/bookings', {
+    method: 'POST',
+    userId: session.user.id,
+    role: session.user.role,
+    body: { proposalId, ticketId },
+  });
+  if (springResponse) return springResponse;
 
   const ticket = await prisma.ticket.findUnique({ where: { id: ticketId } });
   if (!ticket) {
